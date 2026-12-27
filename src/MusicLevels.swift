@@ -87,7 +87,7 @@ struct BandAnalyzer {
             power.withUnsafeBufferPointer { p in
                 vDSP_sve(p.baseAddress! + edges[b], 1, &sum, vDSP_Length(edges[b + 1] - edges[b]))
             }
-            let place = Float(b) * 5 / Float(max(1, bands - 1))   // the tilt is per bar when there are six
+            let place = Float(b) * 5 / Float(max(1, bands - 1))   // the tilt was tuned on six bands
             db[b] = 10 * log10(max(sum / scale, 1e-12)) - (Self.full + Self.tilt * place)
         }
         loudness = max(Self.quietest, min(0, max(db.max()!, loudness - Self.loudnessFall * elapsed)))
@@ -211,7 +211,7 @@ private final class ProcessTap {
 
 final class MusicLevels: @unchecked Sendable {
     static let shared = MusicLevels()
-    static let bands = 6
+    static let bands = 4
     static let log = Logger(subsystem: "app.veylit.mac", category: "levels")
     static var supported: Bool { if #available(macOS 14.2, *) { return true } else { return false } }
 

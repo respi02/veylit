@@ -372,14 +372,15 @@ final class WaveformLayerView: NSView {
 
     // MARK: shape
 
+    /// The gaps stay wider than the bars, or they blur together at this size.
+    private var dot: CGFloat { bounds.width / CGFloat(barLayers.count) * 0.42 }
+
     /// A dot at 0 and the full height at 1, a third wider on the way up.
     private func size(_ level: CGFloat) -> CGSize {
-        let dot = bounds.width / CGFloat(barLayers.count) / 2
         return CGSize(width: dot * (1 + level / 3), height: dot + (bounds.height - dot) * level)
     }
 
     private func level(ofHeight height: CGFloat) -> CGFloat {
-        let dot = bounds.width / CGFloat(barLayers.count) / 2
         return bounds.height > dot ? max(0, min(1, (height - dot) / (bounds.height - dot))) : 0
     }
 
