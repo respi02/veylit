@@ -61,6 +61,7 @@ echo "==> App Intents metadata"
 if xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
   xcrun appintentsmetadataprocessor --module-name Veylit --platform-family macOS \
     --deployment-target 14.0 --target-triple arm64-apple-macosx14.0 \
+    --xcode-version "$(xcodebuild -version | awk '/Build version/ {print $3}')" \
     --sdk-root "$(xcrun --show-sdk-path)" --toolchain-dir "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain" \
     --binary-file "$APP/Contents/MacOS/Veylit" --output "$APP/Contents/Resources" \
     --source-files "$ROOT"/src/*.swift
