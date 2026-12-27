@@ -300,6 +300,7 @@ struct CapsuleSlider: View {
 struct MediaVisualizer: View {
     @AppStorage("showMediaVisualizer") private var show = true
     @AppStorage("stillBrowserVisualizer") private var stillInBrowsers = false
+    @AppStorage("liveVisualizer") private var live = false
     let width: CGFloat
     let height: CGFloat
     var color: Color? = nil
@@ -308,45 +309,60 @@ struct MediaVisualizer: View {
         if show {
             let media = MediaModel.shared
             Waveform(playing: media.playing, color: color ?? media.accent,
-                     animate: !(stillInBrowsers && media.isBrowser))
+                     artwork: color == nil && !media.artworkIsIcon ? media.artwork : nil,
+                     bars: MusicLevels.bands, animate: !(stillInBrowsers && media.isBrowser),
+                     listenTo: live && MusicLevels.supported ? media.bundleID : nil)
                 .frame(width: width, height: height)
         }
     }
 }
 
-/// Soft bars that move while audio plays, tinted with the artwork colour.
+/// Soft bars that move while audio plays, coloured by the artwork. Silence is a row of dots.
 ///
 /// Built on Core Animation rather than a SwiftUI timeline: the looping motion
 /// is handed to the system render server once, so the app itself does no
 /// per-frame work while music plays (this took idle playback from ~9% CPU to ~0).
+///
+/// With `listenTo`, the bars follow that app's sound instead (see MusicLevels). They
+/// loop as before when there is no sound to follow, such as without the permission.
 struct Waveform: NSViewRepresentable {
     var playing: Bool
     var color: Color
+    var artwork: NSImage? = nil
     var bars = 4
     var animate = true
+    var listenTo: String? = nil
 
     func makeNSView(context: Context) -> WaveformLayerView { WaveformLayerView(bars: bars) }
 
     func updateNSView(_ view: WaveformLayerView, context: Context) {
-        view.update(playing: playing && animate && !context.environment.accessibilityReduceMotion, color: NSColor(color))
+        view.update(playing: playing && animate && !context.environment.accessibilityReduceMotion, color: NSColor(color), artwork: artwork, listenTo: listenTo)
         view.setAccessibilityLabel(playing ? "Playing" : "Paused")
     }
 }
 
 final class WaveformLayerView: NSView {
+    /// The colours. The bars are its mask, so they uncover the artwork as they grow.
+    private let paint = CALayer()
+    private let mask = CALayer()
     private var barLayers: [CALayer] = []
     private var animating = false
     private var color = NSColor.white
+    private var artwork: NSImage?
 
     init(bars: Int) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
+        paint.backgroundColor = color.cgColor
+        paint.contentsGravity = .resize
+        paint.magnificationFilter = .linear   // a few pixels stretched wide: a soft blur for free
+        paint.mask = mask
+        layer?.addSublayer(paint)
         for _ in 0..<bars {
             let bar = CALayer()
-            bar.backgroundColor = color.cgColor
-            bar.transform = CATransform3DMakeScale(1, 0.3, 1)
-            layer?.addSublayer(bar)
+            bar.backgroundColor = .white
+            mask.addSublayer(bar)
             barLayers.append(bar)
         }
         setAccessibilityElement(true)
@@ -354,53 +370,227 @@ final class WaveformLayerView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { true }
+    // MARK: shape
 
-    override func layout() {
-        super.layout()
-        let n = CGFloat(barLayers.count)
-        let w = max(2, min(3, bounds.width / (n * 2)))
-        let gap = (bounds.width - w * n) / max(1, n - 1)
+    /// A dot at 0 and the full height at 1, a third wider on the way up.
+    private func size(_ level: CGFloat) -> CGSize {
+        let dot = bounds.width / CGFloat(barLayers.count) / 2
+        return CGSize(width: dot * (1 + level / 3), height: dot + (bounds.height - dot) * level)
+    }
+
+    private func level(ofHeight height: CGFloat) -> CGFloat {
+        let dot = bounds.width / CGFloat(barLayers.count) / 2
+        return bounds.height > dot ? max(0, min(1, (height - dot) / (bounds.height - dot))) : 0
+    }
+
+    private func draw() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (i, bar) in barLayers.enumerated() {
-            bar.bounds = CGRect(x: 0, y: 0, width: w, height: bounds.height)
-            bar.position = CGPoint(x: CGFloat(i) * (w + gap) + w / 2, y: bounds.midY)
-            bar.cornerRadius = w / 2
+            let s = size(levels[i])
+            bar.bounds = CGRect(origin: .zero, size: s)
+            bar.cornerRadius = s.width / 2
         }
         CATransaction.commit()
     }
 
-    func update(playing: Bool, color newColor: NSColor) {
-        if newColor != color {
-            color = newColor
-            CATransaction.begin(); CATransaction.setAnimationDuration(0.4)
-            barLayers.forEach { $0.backgroundColor = newColor.cgColor }
+    override func layout() {
+        super.layout()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        paint.frame = bounds
+        mask.frame = bounds
+        let pitch = bounds.width / CGFloat(barLayers.count)
+        for (i, bar) in barLayers.enumerated() { bar.position = CGPoint(x: (CGFloat(i) + 0.5) * pitch, y: bounds.midY) }
+        CATransaction.commit()
+        draw()
+        if looping { loop() }   // its sizes came from the old bounds
+    }
+
+    // MARK: state
+
+    func update(playing: Bool, color newColor: NSColor, artwork newArtwork: NSImage? = nil, listenTo app: String? = nil) {
+        if newColor != color || newArtwork !== artwork {
+            color = newColor; artwork = newArtwork
+            let fade = CATransition(); fade.type = .fade; fade.duration = 0.4
+            paint.add(fade, forKey: "colour")
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            paint.backgroundColor = newColor.cgColor
+            paint.contents = newArtwork.flatMap(BarColors.of)
             CATransaction.commit()
         }
-        guard playing != animating else { return }
+        let source = playing ? app.flatMap { $0.isEmpty ? nil : $0 } : nil
+        guard playing != animating || source != listening else { return }
+        let wasListening = listening != nil
         animating = playing
-        let patterns: [[CGFloat]] = [[0.35, 1.0, 0.5, 0.85, 0.35], [0.6, 0.3, 0.95, 0.45, 0.6], [0.3, 0.75, 0.4, 1.0, 0.3], [0.8, 0.45, 0.7, 0.3, 0.8], [0.4, 0.9, 0.3, 0.6, 0.4]]
+        listening = source
+        if source != nil {
+            guard !wasListening else { return }   // another app took over; keep following
+            waitingSince = CACurrentMediaTime()
+            startLink()
+        } else {
+            stopLink()
+            if playing { loop() } else { settle() }
+        }
+    }
+
+    // MARK: following the music
+
+    /// The app being listened to, or nil while the bars loop or rest.
+    private var listening: String?
+    private var link: CADisplayLink?
+    private var waitingSince: CFTimeInterval = 0
+    private var lastFrame: CFTimeInterval = 0
+    private var looping = false
+    private lazy var levels = [CGFloat](repeating: 0, count: barLayers.count)
+    private lazy var speeds = [CGFloat](repeating: 0, count: barLayers.count)
+
+    private func startLink() {
+        guard link == nil, window != nil else { return }
+        // Pauses by itself while the view can't be seen, which also ends the listening.
+        let l = displayLink(target: self, selector: #selector(frame(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    private func stopLink() { link?.invalidate(); link = nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The link holds on to this view, so it has to go when the window does.
+        stopLink()
+        if window != nil, listening != nil { waitingSince = CACurrentMediaTime(); startLink() }
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        guard let listening else { return }
+        let now = CACurrentMediaTime(), dt = min(0.1, now - lastFrame)
+        lastFrame = now
+        guard let heard = MusicLevels.shared.read(app: listening) else {
+            // Nothing heard yet: starting up, or not allowed to listen.
+            if !looping, now - waitingSince > 1 { loop() }
+            return
+        }
+        waitingSince = now
+        if looping || barLayers.first?.animation(forKey: "settle") != nil { takeOver() }
+        for i in levels.indices {
+            BarSpring.step(&levels[i], &speeds[i], to: CGFloat(heard[i % heard.count]), dt: dt)
+        }
+        draw()
+    }
+
+    // MARK: on its own
+
+    private func shown(_ bar: CALayer) -> CGFloat { level(ofHeight: (bar.presentation() ?? bar).bounds.height) }
+
+    /// Picks up from the loop, or from settling, at whatever height each bar has right now.
+    private func takeOver() {
+        looping = false
         for (i, bar) in barLayers.enumerated() {
-            if playing {
-                let a = CAKeyframeAnimation(keyPath: "transform.scale.y")
-                a.values = patterns[i % patterns.count]
-                a.keyTimes = [0, 0.25, 0.5, 0.75, 1]
-                a.calculationMode = .cubic
-                a.duration = 0.95 + Double(i) * 0.18
-                a.repeatCount = .infinity
-                a.beginTime = CACurrentMediaTime() - Double(i) * 0.21
-                bar.add(a, forKey: "wave")
-            } else {
-                // Settle smoothly from wherever the bar is right now.
-                let current = (bar.presentation()?.value(forKeyPath: "transform.scale.y") as? CGFloat) ?? 0.3
-                bar.removeAnimation(forKey: "wave")
-                let settle = CABasicAnimation(keyPath: "transform.scale.y")
-                settle.fromValue = current; settle.toValue = 0.3
-                settle.duration = 0.3; settle.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                bar.transform = CATransform3DMakeScale(1, 0.3, 1)
-                bar.add(settle, forKey: "settle")
+            levels[i] = shown(bar); speeds[i] = 0
+            bar.removeAnimation(forKey: "wave"); bar.removeAnimation(forKey: "settle")
+        }
+    }
+
+    /// An animation through some levels, which the system plays without the app.
+    private func through(_ values: [CGFloat], _ duration: CFTimeInterval) -> CAAnimationGroup {
+        let sizes = CAKeyframeAnimation(keyPath: "bounds.size"), corners = CAKeyframeAnimation(keyPath: "cornerRadius")
+        sizes.values = values.map { NSValue(size: size($0)) }
+        corners.values = values.map { size($0).width / 2 }
+        for a in [sizes, corners] { a.calculationMode = values.count > 2 ? .cubic : .linear; a.duration = duration }
+        let group = CAAnimationGroup()
+        group.animations = [sizes, corners]; group.duration = duration
+        return group
+    }
+
+    private func loop() {
+        looping = true
+        let patterns: [[CGFloat]] = [[0.2, 0.9, 0.4, 0.75, 0.2], [0.5, 0.15, 0.85, 0.3, 0.5], [0.15, 0.65, 0.3, 0.95, 0.15],
+                                     [0.7, 0.3, 0.6, 0.15, 0.7], [0.3, 0.8, 0.15, 0.5, 0.3], [0.45, 0.1, 0.6, 0.25, 0.45]]
+        for (i, bar) in barLayers.enumerated() {
+            let a = through(patterns[i % patterns.count], 0.95 + Double(i) * 0.18)
+            a.repeatCount = .infinity
+            a.beginTime = CACurrentMediaTime() - Double(i) * 0.21
+            bar.removeAnimation(forKey: "settle")
+            bar.add(a, forKey: "wave")
+        }
+    }
+
+    /// Sinks to dots from wherever each bar is right now.
+    private func settle() {
+        looping = false
+        for (i, bar) in barLayers.enumerated() {
+            let a = through([shown(bar), 0], 0.8)
+            a.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.3, 1)
+            bar.removeAnimation(forKey: "wave")
+            bar.add(a, forKey: "settle")
+            levels[i] = 0; speeds[i] = 0
+        }
+        draw()
+    }
+}
+
+/// The bounce of a bar: quick to answer a beat, just past it, then back.
+enum BarSpring {
+    private static let stiffness: CGFloat = 625, damping: CGFloat = 37.5   // 0.25 s, a quarter short of no bounce
+
+    static func step(_ level: inout CGFloat, _ speed: inout CGFloat, to target: CGFloat, dt: Double) {
+        // Small steps, so a late frame can't make it jump.
+        let steps = max(1, Int((dt * 240).rounded(.up))), h = CGFloat(dt) / CGFloat(steps)
+        for _ in 0..<steps {
+            speed += ((target - level) * stiffness - speed * damping) * h
+            level += speed * h
+        }
+        if level < 0 { level = 0; speed = max(0, speed) }
+        if level > 1 { level = 1; speed = min(0, speed) }
+    }
+}
+
+/// The artwork boiled down to a few pixels, bright enough to read on black.
+enum BarColors {
+    static let columns = 6, rows = 4
+    private static let cache = NSCache<NSImage, CGImage>()
+
+    static func of(_ image: NSImage) -> CGImage? {
+        if let known = cache.object(forKey: image) { return known }
+        // Drawn small first, then averaged in 8 x 8 blocks, so no single pixel decides a colour.
+        let w = columns * 8, h = rows * 8
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil), let big = context(w, h) else { return nil }
+        big.interpolationQuality = .high
+        big.setFillColor(.black); big.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        big.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let small = context(columns, rows), let from = big.data?.assumingMemoryBound(to: UInt8.self),
+              let to = small.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        for y in 0..<rows {
+            for x in 0..<columns {
+                var sum = [CGFloat](repeating: 0, count: 3)
+                for j in 0..<8 { for i in 0..<8 { for c in 0..<3 {
+                    sum[c] += CGFloat(from[(y * 8 + j) * big.bytesPerRow + (x * 8 + i) * 4 + c])
+                } } }
+                let rgb = readable(sum.map { $0 / (64 * 255) }), at = y * small.bytesPerRow + x * 4
+                for c in 0..<3 { to[at + c] = UInt8((rgb[c] * 255).rounded()) }
+                to[at + 3] = 255
             }
         }
+        guard let made = small.makeImage() else { return nil }
+        cache.setObject(made, forKey: image)
+        return made
+    }
+
+    /// A little more colour, and never too dark to see.
+    static func readable(_ rgb: [CGFloat]) -> [CGFloat] {
+        func light(_ c: [CGFloat]) -> CGFloat { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+        let grey = light(rgb), least: CGFloat = 0.5
+        var c = rgb.map { max(0, min(1, grey + ($0 - grey) * 1.3)) }
+        let top = c.max()!
+        if light(c) < least, top > 0.02 { let k = min(1 / top, least / max(light(c), 0.001)); c = c.map { $0 * k } }   // brighter, same hue
+        let l = light(c)
+        if l < least { let t = (least - l) / (1 - l); c = c.map { $0 + (1 - $0) * t } }   // then towards white
+        return c
+    }
+
+    private static func context(_ w: Int, _ h: Int) -> CGContext? {
+        CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }
 

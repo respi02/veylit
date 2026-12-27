@@ -13,6 +13,7 @@
 #   tests/GlassTests.swift      the island keeps its Liquid Glass when a tab is clicked
 #   tests/UpdaterTests.swift    updates: when they install, and that a failed one changes nothing
 #   tests/PetTests.swift        the notch pets: each its own way across, never stuck, asleep when you're away
+#   tests/LevelsTests.swift    the music bars: which bar answers to which sound, and whose sound it is
 #   tests/DropTests.swift        Veylit Drop: wire formats, crypto (checked
 #                                against OpenSSL), end-to-end transfers to a
 #                                simulated Windows receiver, link server, OBEX
@@ -23,7 +24,7 @@ cd "$(dirname "$0")/.."
 TEST_DIR=$(mktemp -d /tmp/veylit-tests.XXXXXX)
 trap 'rm -rf "$TEST_DIR"' EXIT
 SOURCES=($(ls src/*.swift | grep -v '/main.swift$'))
-for t in ActivitiesTests DropTests StatsTests LightTests LockLightTests RecentTests NotesTests QuickShareTests SpacesTests ShelfTests SecondPlayerTests GlassTests UpdaterTests PetTests ClipSourceTests; do
+for t in ActivitiesTests DropTests StatsTests LightTests LockLightTests RecentTests NotesTests QuickShareTests SpacesTests ShelfTests SecondPlayerTests GlassTests UpdaterTests PetTests ClipSourceTests LevelsTests; do
   mkdir -p "$TEST_DIR/$t"
   cp "tests/$t.swift" "$TEST_DIR/$t/main.swift"
   echo "==> $t"

@@ -63,7 +63,7 @@ those, download the latest version once by hand.
 
 | | |
 |---|---|
-| **Now Playing** | Album art with the source app's badge (Spotify, Music, Chrome, VLC…), a live waveform tinted to the artwork, scrubbing, volume, and a Control Center-style output picker. Two-finger swipe to skip. In Settings → Now Playing, keep the bars still in browsers, hide them everywhere, or hide browser playback in the compact island. |
+| **Now Playing** | Album art with the source app's badge (Spotify, Music, Chrome, VLC…), a waveform in the colours of the artwork, scrubbing, volume, and a Control Center-style output picker. Two-finger swipe to skip. In Settings → Now Playing, let the bars move with the music itself (macOS 14.2 or later), keep them still in browsers, hide them everywhere, or hide browser playback in the compact island. |
 | **Today** | Your next meeting, from any calendar on your Mac (Google Calendar too), with a countdown and a one-click **Join** (Zoom, Meet, Teams, Webex), iPhone Live Activities, alarms and the latest alert, all in one place. |
 | **iPhone Live Activities** | Rides, deliveries and scores that macOS shows from your iPhone appear in the island. Shortcuts can push their own with `veylit://activity`. |
 | **AirPods & Bluetooth** | Connect your AirPods and the island shows left, right and case battery rings. Click the battery for every device, with one-click connect. |
@@ -102,7 +102,7 @@ Veylit is built to disappear. Measured on an M1 MacBook Pro:
 
 How: each part of the app has its own small `@Observable` model, so a view redraws only when
 something it shows changes. The waveform runs in Core Animation, so the system draws it, not
-the app. The window never resizes. Pointer tracking is event-driven.
+the app. If you let it follow the music, the app does draw it, but only while something plays and the bars are visible. The window never resizes. Pointer tracking is event-driven.
 
 ## Build
 
@@ -163,6 +163,7 @@ their frames with `veylit://tourframes` (see `src/TourFrame.swift`), and ffmpeg 
 | `src/Privacy.swift` | Automatic privacy mode |
 | `src/IPhoneActivities.swift` | iPhone Live Activities bridge |
 | `src/AudioOutputs.swift` | Output device list and switching |
+| `src/MusicLevels.swift` | The sound of the playing app, turned into heights for the music bars |
 | `src/Engines.swift` | Now-playing stream, volume/brightness/battery, calendar |
 | `src/LockCards.swift` | Lock-screen widget |
 | `src/Live.swift` | Alerts, alarms, live activities and notification mirroring |
@@ -194,6 +195,9 @@ open "veylit://debug/snapshot?mode=expanded&tab=media&path=/tmp/island.png"
 ## Privacy
 
 Veylit runs on your Mac. Your music, calendar, clipboard history, files and devices are never uploaded.
+
+If you turn on **Move with the music**, Veylit measures the sound of the app that's playing to move the
+bars. It never records, keeps or sends that sound, and it doesn't use the microphone.
 
 Three things do go out:
 

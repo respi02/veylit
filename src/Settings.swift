@@ -356,6 +356,7 @@ private struct StyleOption: View {
 private struct MediaPane: View {
     @AppStorage("showMediaVisualizer") private var showVisualizer = true
     @AppStorage("stillBrowserVisualizer") private var stillInBrowsers = false
+    @AppStorage("liveVisualizer") private var live = false
     @AppStorage("hudVolume") private var volume = true
     @AppStorage("hudBrightness") private var brightness = true
     @AppStorage("hudBattery") private var battery = true
@@ -365,6 +366,12 @@ private struct MediaPane: View {
             Section { PaneHeader(pane: .media, detail: "Works with Music, Spotify, Podcasts, browsers and most players. The island shows which app is playing.") }
             Section("Audio visualizer") {
                 Toggle("Show audio visualizer", isOn: $showVisualizer)
+                if MusicLevels.supported {
+                    Toggle("Move with the music", isOn: $live)
+                        .disabled(!showVisualizer)
+                    Text("Needs System Audio Recording in Privacy & Security. Veylit measures the playing app's sound while the bars are visible, and never keeps or sends it. Without it, the bars play a simple loop.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Toggle("Keep bars still in browsers", isOn: $stillInBrowsers)
                     .disabled(!showVisualizer)
                 Text("The browser setting includes YouTube and music sites. Hiding the bars keeps artwork and playback controls visible.")
